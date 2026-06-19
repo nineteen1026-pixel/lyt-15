@@ -1,111 +1,234 @@
-<script setup lang="ts">import { computed } from 'vue';
+<script setup lang="ts">
+import { computed, ref, watch, onMounted } from 'vue';
 import { useGameStore } from '@/stores/game';
 import { getMirroredPosition, isOnFoldSide } from '@/game/fold';
 import type { Room, FoldLine, FoldState } from '@/game/mapData';
-import { getRoomId } from '@/game/mapData';
+import { getRoomId, getRoomById } from '@/game/mapData';
+
 const gameStore = useGameStore();
 const CELL_SIZE = 80;
 const WALL_THICKNESS = 4;
+const FOLD_HIT_AREA = 24;
+
 const boardWidth = computed(() => {
- if (!gameStore.gameMap)
- return 0;
- return gameStore.gameMap.width * CELL_SIZE;
+  if (!gameStore.gameMap) return 0;
+  return gameStore.gameMap.width * CELL_SIZE;
 });
+
 const boardHeight = computed(() => {
- if (!gameStore.gameMap)
- return 0;
- return gameStore.gameMap.height * CELL_SIZE;
+  if (!gameStore.gameMap) return 0;
+  return gameStore.gameMap.height * CELL_SIZE;
 });
+
 const rooms = computed(() => {
- return gameStore.gameMap?.rooms || [];
+  return gameStore.gameMap?.rooms || [];
 });
+
 const foldLines = computed(() => {
- return gameStore.gameMap?.foldLines || [];
+  return gameStore.gameMap?.foldLines || [];
 });
+
 const startPos = computed(() => {
- return gameStore.gameMap?.start;
+  return gameStore.gameMap?.start;
 });
+
 const endPos = computed(() => {
- return gameStore.gameMap?.end;
+  return gameStore.gameMap?.end;
 });
-function getRoomStyle(room: Room) {
- return {
- left: `${room.x * CELL_SIZE}px`,
- top: `${room.y * CELL_SIZE}px`,
- width: `${CELL_SIZE}px`,
- height: `${CELL_SIZE}px`
- };
-}
+
 function isStartRoom(room: Room): boolean {
- return startPos.value?.x === room.x && startPos.value?.y === room.y;
+  return startPos.value?.x === room.x && startPos.value?.y === room.y;
 }
+
 function isEndRoom(room: Room): boolean {
- return endPos.value?.x === room.x && endPos.value?.y === room.y;
+  return endPos.value?.x === room.x && endPos.value?.y === room.y;
 }
+
+function isRoomInPath(room: Room): boolean {
+  return gameStore.highlightedPath.includes(room.id);
+}
+
+function getRoomTransform(room: Room): string {
+  let tx = room.x * CELL_SIZE;
+  let ty = room.y * CELL_SIZE;
+
+  for (const fold of gameStore.foldHistory) {
+    const foldLine = gameStore.gameMap?.foldLines.find(f => f.id === fold.foldLineId);
+    if (!foldLine) continue;
+    if (isOnFoldSide(room.x, room.y, foldLine)) {
+      const mirrored = getMirroredPosition(room.x, room.y, foldLine);
+      tx += (mirrored.x - room.x) * CELL_SIZE;
+      ty += (mirrored.y - room.y) * CELL_SIZE;
+    }
+  }
+
+  if (gameStore.animatingFoldForRender && gameStore.isAnimating) {
+    const animFold = gameStore.animatingFoldForRender;
+    const foldLine = gameStore.gameMap?.foldLines.find(f => f.id === animFold.foldLineId);
+    if (foldLine && isOnFoldSide(room.x, room.y, foldLine)) {
+      const mirrored = getMirroredPosition(room.x, room.y, foldLine);
+      const progress = gameStore.animationProgressForRender;
+      tx += (mirrored.x - room.x) * CELL_SIZE * progress;
+      ty += (mirrored.y - room.y) * CELL_SIZE * progress;
+    }
+  }
+
+  return `translate(${tx}px, ${ty}px)`;
+}
+
+function getRoomStyle(room: Room) {
+  return {
+    width: `${CELL_SIZE}px`,
+    height: `${CELL_SIZE}px`,
+    transform: getRoomTransform(room)
+  };
+}
+
 function isRoomFolded(room: Room): boolean {
- for (const fold of gameStore.foldHistory) {
- if (fold.foldedRooms.has(room.id)) {
- return true;
- }
- }
- return false;
+  for (const fold of gameStore.foldHistory) {
+    if (fold.foldedRooms.has(room.id)) {
+      return true;
+    }
+  }
+  if (gameStore.animatingFoldForRender && gameStore.isAnimating && !gameStore.isUndoing) {
+    if (gameStore.animatingFoldForRender.foldedRooms.has(room.id)) {
+      return true;
+    }
+  }
+  return false;
 }
+
 function getFoldLineStyle(foldLine: FoldLine) {
- if (foldLine.direction === 'horizontal') {
- return {
- left: 0,
- top: `${(foldLine.position + 1) * CELL_SIZE - WALL_THICKNESS / 2}px`,
- width: `${boardWidth.value}px`,
- height: `${WALL_THICKNESS}px`
- };
- }
- else {
- return {
- left: `${(foldLine.position + 1) * CELL_SIZE - WALL_THICKNESS / 2}px`,
- top: 0,
- width: `${WALL_THICKNESS}px`,
- height: `${boardHeight.value}px`
- };
- }
+  if (foldLine.direction === 'horizontal') {
+    return {
+      left: 0,
+      top: `${(foldLine.position + 1) * CELL_SIZE - FOLD_HIT_AREA / 2}px`,
+      width: `${boardWidth.value}px`,
+      height: `${FOLD_HIT_AREA}px`
+    };
+  } else {
+    return {
+      left: `${(foldLine.position + 1) * CELL_SIZE - FOLD_HIT_AREA / 2}px`,
+      top: 0,
+      width: `${FOLD_HIT_AREA}px`,
+      height: `${boardHeight.value}px`
+    };
+  }
 }
+
+function getFoldLineInnerStyle(foldLine: FoldLine) {
+  if (foldLine.direction === 'horizontal') {
+    return {
+      left: 0,
+      top: `${FOLD_HIT_AREA / 2 - WALL_THICKNESS / 2}px`,
+      width: '100%',
+      height: `${WALL_THICKNESS}px`
+    };
+  } else {
+    return {
+      left: `${FOLD_HIT_AREA / 2 - WALL_THICKNESS / 2}px`,
+      top: 0,
+      width: `${WALL_THICKNESS}px`,
+      height: '100%'
+    };
+  }
+}
+
 function isFoldLineAvailable(foldLine: FoldLine): boolean {
- return gameStore.availableFoldLines.some(f => f.id === foldLine.id);
+  return gameStore.availableFoldLines.some(f => f.id === foldLine.id);
 }
+
+function isFoldLineUsed(foldLine: FoldLine): boolean {
+  return gameStore.foldHistory.some(f => f.foldLineId === foldLine.id);
+}
+
 function handleFoldClick(foldLine: FoldLine) {
- if (isFoldLineAvailable(foldLine)) {
- gameStore.fold(foldLine.id);
- }
+  if (isFoldLineAvailable(foldLine) && !gameStore.isAnimating && !gameStore.isPlayerMoving) {
+    gameStore.fold(foldLine.id);
+  }
 }
+
 function getWallClasses(room: Room) {
- return {
- 'wall-top': room.walls.top,
- 'wall-right': room.walls.right,
- 'wall-bottom': room.walls.bottom,
- 'wall-left': room.walls.left
- };
+  return {
+    'wall-top': room.walls.top,
+    'wall-right': room.walls.right,
+    'wall-bottom': room.walls.bottom,
+    'wall-left': room.walls.left
+  };
 }
-function getFoldedRoomTransform(room: Room): string {
- let transform = '';
- for (const fold of gameStore.foldHistory) {
- const foldLine = gameStore.gameMap?.foldLines.find(f => f.id === fold.foldLineId);
- if (!foldLine)
- continue;
- if (isOnFoldSide(room.x, room.y, foldLine)) {
- const mirrored = getMirroredPosition(room.x, room.y, foldLine);
- const dx = (mirrored.x - room.x) * CELL_SIZE;
- const dy = (mirrored.y - room.y) * CELL_SIZE;
- transform += ` translate(${dx}px, ${dy}px)`;
- }
- }
- return transform;
-}
-const isAnimating = computed(() => gameStore.isAnimating);
-const animProgress = computed(() => gameStore.foldAnimationProgress);
-function getCurrentAnimatingFold(): FoldState | null {
- if (!gameStore.isAnimating || gameStore.foldHistory.length === 0)
- return null;
- return null;
-}
+
+const playerPositionStyle = computed(() => {
+  const pos = gameStore.getCurrentPlayerPosition();
+  if (!pos) return { display: 'none' };
+
+  let px = pos.x * CELL_SIZE + CELL_SIZE / 2;
+  let py = pos.y * CELL_SIZE + CELL_SIZE / 2;
+
+  for (const fold of gameStore.foldHistory) {
+    const foldLine = gameStore.gameMap?.foldLines.find(f => f.id === fold.foldLineId);
+    if (!foldLine) continue;
+    if (isOnFoldSide(pos.x, pos.y, foldLine)) {
+      const mirrored = getMirroredPosition(pos.x, pos.y, foldLine);
+      px += (mirrored.x - pos.x) * CELL_SIZE;
+      py += (mirrored.y - pos.y) * CELL_SIZE;
+    }
+  }
+
+  if (gameStore.animatingFoldForRender && gameStore.isAnimating) {
+    const animFold = gameStore.animatingFoldForRender;
+    const foldLine = gameStore.gameMap?.foldLines.find(f => f.id === animFold.foldLineId);
+    if (foldLine && isOnFoldSide(pos.x, pos.y, foldLine)) {
+      const mirrored = getMirroredPosition(pos.x, pos.y, foldLine);
+      const progress = gameStore.animationProgressForRender;
+      px += (mirrored.x - pos.x) * CELL_SIZE * progress;
+      py += (mirrored.y - pos.y) * CELL_SIZE * progress;
+    }
+  }
+
+  return {
+    left: `${px}px`,
+    top: `${py}px`,
+    transform: 'translate(-50%, -50%)'
+  };
+});
+
+const pathLines = computed(() => {
+  if (!gameStore.gameMap || gameStore.highlightedPath.length < 2) return [];
+
+  const lines: { x1: number; y1: number; x2: number; y2: number; key: string }[] = [];
+
+  for (let i = 0; i < gameStore.highlightedPath.length - 1; i++) {
+    const roomA = getRoomById(gameStore.gameMap, gameStore.highlightedPath[i]);
+    const roomB = getRoomById(gameStore.gameMap, gameStore.highlightedPath[i + 1]);
+
+    if (!roomA || !roomB) continue;
+
+    let ax = roomA.x * CELL_SIZE + CELL_SIZE / 2;
+    let ay = roomA.y * CELL_SIZE + CELL_SIZE / 2;
+    let bx = roomB.x * CELL_SIZE + CELL_SIZE / 2;
+    let by = roomB.y * CELL_SIZE + CELL_SIZE / 2;
+
+    for (const fold of gameStore.foldHistory) {
+      const foldLine = gameStore.gameMap?.foldLines.find(f => f.id === fold.foldLineId);
+      if (!foldLine) continue;
+
+      if (isOnFoldSide(roomA.x, roomA.y, foldLine)) {
+        const mirroredA = getMirroredPosition(roomA.x, roomA.y, foldLine);
+        ax += (mirroredA.x - roomA.x) * CELL_SIZE;
+        ay += (mirroredA.y - roomA.y) * CELL_SIZE;
+      }
+      if (isOnFoldSide(roomB.x, roomB.y, foldLine)) {
+        const mirroredB = getMirroredPosition(roomB.x, roomB.y, foldLine);
+        bx += (mirroredB.x - roomB.x) * CELL_SIZE;
+        by += (mirroredB.y - roomB.y) * CELL_SIZE;
+      }
+    }
+
+    lines.push({ x1: ax, y1: ay, x2: bx, y2: by, key: `path-${i}` });
+  }
+
+  return lines;
+});
 </script>
 
 <template>
@@ -117,6 +240,22 @@ function getCurrentAnimatingFold(): FoldState | null {
         height: boardHeight + 'px'
       }"
     >
+      <svg class="path-svg" :width="boardWidth" :height="boardHeight">
+        <line
+          v-for="line in pathLines"
+          :key="line.key"
+          :x1="line.x1"
+          :y1="line.y1"
+          :x2="line.x2"
+          :y2="line.y2"
+          class="path-line"
+          stroke="#fbbf24"
+          stroke-width="4"
+          stroke-linecap="round"
+          stroke-dasharray="8 4"
+        />
+      </svg>
+
       <div
         v-for="room in rooms"
         :key="room.id"
@@ -124,7 +263,8 @@ function getCurrentAnimatingFold(): FoldState | null {
         :class="{
           'room-start': isStartRoom(room),
           'room-end': isEndRoom(room),
-          'room-folded': isRoomFolded(room)
+          'room-folded': isRoomFolded(room),
+          'room-in-path': isRoomInPath(room)
         }"
         :style="getRoomStyle(room)"
       >
@@ -132,9 +272,6 @@ function getCurrentAnimatingFold(): FoldState | null {
           class="room-inner"
           :class="getWallClasses(room)"
         >
-          <div v-if="isStartRoom(room)" class="player">
-            <div class="player-dot"></div>
-          </div>
           <div v-if="isEndRoom(room)" class="exit">
             <div class="exit-icon">🚪</div>
           </div>
@@ -147,7 +284,8 @@ function getCurrentAnimatingFold(): FoldState | null {
         class="fold-line"
         :class="{
           'fold-line-available': isFoldLineAvailable(foldLine),
-          'fold-line-used': !isFoldLineAvailable(foldLine),
+          'fold-line-used': isFoldLineUsed(foldLine),
+          'fold-line-disabled': gameStore.isAnimating || gameStore.isPlayerMoving,
           'fold-line-horizontal': foldLine.direction === 'horizontal',
           'fold-line-vertical': foldLine.direction === 'vertical'
         }"
@@ -155,15 +293,28 @@ function getCurrentAnimatingFold(): FoldState | null {
         @click="handleFoldClick(foldLine)"
       >
         <div 
-          v-if="isFoldLineAvailable(foldLine)" 
-          class="fold-label"
+          class="fold-line-inner"
           :class="{
-            'fold-label-horizontal': foldLine.direction === 'horizontal',
-            'fold-label-vertical': foldLine.direction === 'vertical'
+            'fold-line-inner-horizontal': foldLine.direction === 'horizontal',
+            'fold-line-inner-vertical': foldLine.direction === 'vertical'
           }"
+          :style="getFoldLineInnerStyle(foldLine)"
         >
-          折
+          <div 
+            v-if="isFoldLineAvailable(foldLine)" 
+            class="fold-label"
+            :class="{
+              'fold-label-horizontal': foldLine.direction === 'horizontal',
+              'fold-label-vertical': foldLine.direction === 'vertical'
+            }"
+          >
+            折
+          </div>
         </div>
+      </div>
+
+      <div class="player" :style="playerPositionStyle">
+        <div class="player-dot"></div>
       </div>
     </div>
   </div>
@@ -187,10 +338,35 @@ function getCurrentAnimatingFold(): FoldState | null {
   overflow: hidden;
 }
 
+.path-svg {
+  position: absolute;
+  top: 0;
+  left: 0;
+  pointer-events: none;
+  z-index: 3;
+}
+
+.path-line {
+  animation: pathGlow 1.5s ease-in-out infinite;
+}
+
+@keyframes pathGlow {
+  0%, 100% {
+    opacity: 0.6;
+    filter: drop-shadow(0 0 4px rgba(251, 191, 36, 0.5));
+  }
+  50% {
+    opacity: 1;
+    filter: drop-shadow(0 0 12px rgba(251, 191, 36, 0.8));
+  }
+}
+
 .room {
   position: absolute;
+  top: 0;
+  left: 0;
   box-sizing: border-box;
-  transition: transform 0.4s cubic-bezier(0.34, 1.56, 0.64, 1);
+  z-index: 1;
 }
 
 .room-inner {
@@ -205,6 +381,13 @@ function getCurrentAnimatingFold(): FoldState | null {
   align-items: center;
   justify-content: center;
   box-shadow: inset 0 2px 4px rgba(255, 255, 255, 0.2);
+  transition: box-shadow 0.3s ease;
+}
+
+.room-in-path .room-inner {
+  box-shadow: 
+    inset 0 2px 4px rgba(255, 255, 255, 0.2),
+    0 0 20px rgba(251, 191, 36, 0.4);
 }
 
 .wall-top::before {
@@ -270,16 +453,18 @@ function getCurrentAnimatingFold(): FoldState | null {
   display: flex;
   align-items: center;
   justify-content: center;
+  z-index: 5;
+  pointer-events: none;
   animation: playerBounce 2s ease-in-out infinite;
 }
 
 .player-dot {
-  width: 24px;
-  height: 24px;
+  width: 28px;
+  height: 28px;
   background: radial-gradient(circle at 30% 30%, #86efac, #22c55e);
   border-radius: 50%;
   box-shadow: 
-    0 4px 12px rgba(34, 197, 94, 0.5),
+    0 4px 12px rgba(34, 197, 94, 0.6),
     inset 0 2px 4px rgba(255, 255, 255, 0.4);
 }
 
@@ -312,9 +497,17 @@ function getCurrentAnimatingFold(): FoldState | null {
   position: absolute;
   cursor: pointer;
   z-index: 10;
+  display: flex;
+  align-items: center;
+  justify-content: center;
 }
 
-.fold-line-available {
+.fold-line-inner {
+  position: relative;
+  pointer-events: none;
+}
+
+.fold-line-available .fold-line-inner {
   background: repeating-linear-gradient(
     90deg,
     #d4af37 0px,
@@ -326,19 +519,7 @@ function getCurrentAnimatingFold(): FoldState | null {
   transition: all 0.3s ease;
 }
 
-.fold-line-available:hover {
-  background: repeating-linear-gradient(
-    90deg,
-    #ffd700 0px,
-    #ffd700 8px,
-    transparent 8px,
-    transparent 16px
-  );
-  box-shadow: 0 0 20px rgba(255, 215, 0, 0.8);
-  transform: scaleY(1.5);
-}
-
-.fold-line-vertical.fold-line-available {
+.fold-line-vertical.fold-line-available .fold-line-inner {
   background: repeating-linear-gradient(
     0deg,
     #d4af37 0px,
@@ -348,7 +529,18 @@ function getCurrentAnimatingFold(): FoldState | null {
   );
 }
 
-.fold-line-vertical.fold-line-available:hover {
+.fold-line-available:hover:not(.fold-line-disabled) .fold-line-inner {
+  background: repeating-linear-gradient(
+    90deg,
+    #ffd700 0px,
+    #ffd700 8px,
+    transparent 8px,
+    transparent 16px
+  );
+  box-shadow: 0 0 24px rgba(255, 215, 0, 0.9);
+}
+
+.fold-line-vertical.fold-line-available:hover:not(.fold-line-disabled) .fold-line-inner {
   background: repeating-linear-gradient(
     0deg,
     #ffd700 0px,
@@ -356,11 +548,31 @@ function getCurrentAnimatingFold(): FoldState | null {
     transparent 8px,
     transparent 16px
   );
-  transform: scaleX(1.5);
+}
+
+.fold-line-disabled.fold-line-available {
+  cursor: not-allowed;
+  opacity: 0.5;
+}
+
+.fold-line-disabled.fold-line-available .fold-line-inner {
+  animation: foldPulse 1s ease-in-out infinite;
+}
+
+@keyframes foldPulse {
+  0%, 100% {
+    opacity: 0.5;
+  }
+  50% {
+    opacity: 0.8;
+  }
+}
+
+.fold-line-used .fold-line-inner {
+  background: rgba(100, 100, 100, 0.3);
 }
 
 .fold-line-used {
-  background: rgba(100, 100, 100, 0.3);
   cursor: default;
 }
 
@@ -374,17 +586,12 @@ function getCurrentAnimatingFold(): FoldState | null {
   border-radius: 4px;
   pointer-events: none;
   box-shadow: 0 2px 8px rgba(0, 0, 0, 0.3);
-}
-
-.fold-label-horizontal {
   top: 50%;
   left: 50%;
   transform: translate(-50%, -50%);
 }
 
 .fold-label-vertical {
-  top: 50%;
-  left: 50%;
   transform: translate(-50%, -50%) rotate(90deg);
 }
 </style>

@@ -119,21 +119,6 @@ export function getEffectiveRoomId(
   return currentId;
 }
 
-export function getEffectivePosition(
-  x: number,
-  y: number,
-  foldHistory: FoldState[]
-): { x: number; y: number } {
-  let posX = x;
-  let posY = y;
-
-  for (const fold of foldHistory) {
-    const foldLine = fold.foldLineId;
-  }
-
-  return { x: posX, y: posY };
-}
-
 export function areRoomsConnectedByFold(
   roomAId: string,
   roomBId: string,
